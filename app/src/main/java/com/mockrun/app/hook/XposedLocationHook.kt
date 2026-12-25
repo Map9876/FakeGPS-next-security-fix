@@ -2865,83 +2865,7 @@ class XposedLocationHook : IXposedHookLoadPackage {
             }
         }.logFailure(TAG, "channel 1: SystemProperties debug.fakegps.*", Diag.Level.DEBUG)
 
-        // 2. Channel 2: /data/system/fake_gps_hook.json (Native system_server directory, owned by system:system)
-        runCatching {
-            val file = java.io.File("/data/system/fake_gps_hook.json")
-            if (file.exists() && file.canRead()) {
-                val text = file.readText()
-                val loc = parseJsonLocation(text)
-                if (loc != null) {
-                    if (!loc.isActive || !isLeaseValid(loc.elapsed) ||
-                        (loc.timestamp > 0L && (nowMs - loc.timestamp > 20_000L))
-                    ) {
-                        val inactive = SpoofLocation(
-                            false, loc.latitude, loc.longitude, loc.altitude, loc.bearing, loc.speed, 0L, loc.elapsed
-                        )
-                        cachedLocation = inactive
-                        return inactive
-                    }
-                    cachedLocation = loc
-                    return loc
-                }
-            }
-        }
-
-        // 3. Channel 3: /data/local/tmp/fake_gps_hook.json
-        //
-        // 这条通道对 Android 11+ 是关键。原因：XSharedPreferences 读的是
-        // /data/data/<pkg>/shared_prefs/hook_config.xml，而 system_server 的
-        // SELinux 上下文是 u:r:system_server:s0，读取 app_data_file 会被拒：
-        //   avc: denied { open } for comm="binder:..."
-        //     path="/data/data/com.mockrun.app/shared_prefs/hook_config.xml"
-        //     scontext=u:r:system_server:s0 tcontext=u:object_r:app_data_file:s0
-        // /data/local/tmp 是 shell_data_file，system_server 可读。
-        runCatching {
-            val file = java.io.File("/data/local/tmp/fake_gps_hook.json")
-            if (file.exists() && file.canRead()) {
-                val text = file.readText()
-                val loc = parseJsonLocation(text)
-                if (loc != null) {
-                    if (!loc.isActive || !isLeaseValid(loc.elapsed) ||
-                        (loc.timestamp > 0L && (nowMs - loc.timestamp > 20_000L))
-                    ) {
-                        val inactive = SpoofLocation(
-                            false, loc.latitude, loc.longitude, loc.altitude, loc.bearing, loc.speed, 0L, loc.elapsed
-                        )
-                        cachedLocation = inactive
-                        return inactive
-                    }
-                    cachedLocation = loc
-                    return loc
-                }
-            }
-        }.logFailure(TAG, "channel 3: /data/local/tmp/fake_gps_hook.json", Diag.Level.DEBUG)
-
-        // 4. Channel 4: Settings.Global (Zero IPC in system_server, universally accessible)
-        runCatching {
-            val ctx = getAnyContext()
-            if (ctx != null) {
-                val configStr = android.provider.Settings.Global.getString(ctx.contentResolver, "fake_gps_config")
-                if (!configStr.isNullOrEmpty()) {
-                    val loc = parseJsonLocation(configStr)
-                    if (loc != null) {
-                        if (!loc.isActive || !isLeaseValid(loc.elapsed) ||
-                            (loc.timestamp > 0L && (nowMs - loc.timestamp > 20_000L))
-                        ) {
-                            val inactive = SpoofLocation(
-                                false, loc.latitude, loc.longitude, loc.altitude, loc.bearing, loc.speed, 0L, loc.elapsed
-                            )
-                            cachedLocation = inactive
-                            return inactive
-                        }
-                        cachedLocation = loc
-                        return loc
-                    }
-                }
-            }
-        }
-
-        // 5. Channel 5: XSharedPreferences (LSPosed standard)
+        // 2. Channel 2: XSharedPreferences (LSPosed standard)
         xSharedPrefs?.let { sp ->
             runCatching {
                 sp.reload()
@@ -2976,9 +2900,9 @@ class XposedLocationHook : IXposedHookLoadPackage {
             }
         }
 
-        // 6. Channel 6: ContentProvider IPC fallback via getAnyContext()
-        // system_server 在 Android 17 禁止同步 Binder 到 App；跳过，避免每 tick 抛异常。
-        if (currentProcessPackage != "android") runCatching {
+        // 3. Channel 3: ContentProvider IPC fallback via getAnyContext()
+        // The provider is UID-gated; public settings/files are intentionally not used.
+        runCatching {
             val ctx = getAnyContext() ?: return@runCatching
             val uri = Uri.parse("content://com.mockrun.app.hook.provider")
             val bundle = ctx.contentResolver.call(uri, "getLocation", null, null)

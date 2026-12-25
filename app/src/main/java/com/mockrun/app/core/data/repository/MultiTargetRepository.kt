@@ -129,31 +129,19 @@ class MultiTargetRepository @Inject constructor(
             .putString(KEY_RULES_JSON, json)
             .apply()
 
-        // 3. XSharedPreferences compatible shared_prefs ("hook_config") with world-readable permissions
+        // 3. XSharedPreferences-compatible app-private shared_preferences.
         runCatching {
             val hookSp = context.getSharedPreferences("hook_config", Context.MODE_PRIVATE)
             hookSp.edit()
                 .putString("multitarget_rules_json", json)
                 .putInt("multitarget_rules_count", list.size)
                 .apply()
-            val prefsFile = java.io.File(context.applicationInfo.dataDir, "shared_prefs/hook_config.xml")
-            if (prefsFile.exists()) {
-                // Readable by others on purpose (the hook reads it from arbitrary processes).
-                // Writable by others is not granted — see HookConfigProvider for the same reasoning.
-                prefsFile.setReadable(true, false)
-            }
         }.logFailure(TAG, "write multi-target rules into XSharedPreferences (hook_config)", Diag.Level.DEBUG)
-
-        // 4. Settings.Global (Zero-IPC fast channel)
-        runCatching {
-            Settings.Global.putString(context.contentResolver, SETTINGS_GLOBAL_KEY, json)
-        }.logFailure(TAG, "write multi-target rules into Settings.Global", Diag.Level.DEBUG)
 
         // 5. Local Cache File
         runCatching {
             val cacheFile = java.io.File(context.cacheDir, "multitarget_rules.json")
             cacheFile.writeText(json)
-            cacheFile.setReadable(true, false)
         }.logFailure(TAG, "write multi-target rules cache file", Diag.Level.DEBUG)
 
         // 6. Asynchronous Root push to system_server directories
@@ -162,15 +150,8 @@ class MultiTargetRepository @Inject constructor(
                 val escapedJson = json.replace("'", "'\\''")
                 val ver = System.currentTimeMillis()
                 val cmd = buildString {
-                    append("echo '$escapedJson' > $SYSTEM_FILE_PATH 2>/dev/null; ")
-                    // 0644 rather than 0666: the hook must be able to READ these from any process,
-                    // but with 0666 any app on the device could rewrite the routing rules.
                     append("chmod 644 $SYSTEM_FILE_PATH 2>/dev/null; ")
-                    append("echo '$escapedJson' > $LOCAL_TMP_FILE_PATH 2>/dev/null; ")
                     append("chmod 644 $LOCAL_TMP_FILE_PATH 2>/dev/null; ")
-                    append("settings put global $SETTINGS_GLOBAL_KEY '$escapedJson' 2>/dev/null; ")
-                    append("setprop debug.fakegps.multitarget 1 2>/dev/null; ")
-                    append("setprop debug.fakegps.rules_ver $ver 2>/dev/null")
                 }
                 rootBridge.executeCommand(cmd)
             }

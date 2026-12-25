@@ -229,29 +229,9 @@ object HookStateBridge {
                 }
                 editor.apply()
 
-                val prefsFile = java.io.File(ctx.applicationInfo.dataDir, "shared_prefs/hook_config.xml")
-                if (prefsFile.exists()) {
-                    prefsFile.setReadable(true, false)
-                }
             }.logFailure(TAG, "channel 1: write hook_config SharedPreferences", Diag.Level.DEBUG)
 
-            val jsonStr =
-                """{"isActive":$active,"latitude":$lat,"longitude":$lon,"altitude":$alt,"bearing":$bear,"speed":$spd,"time":$updateTimestamp,"elapsed":$elapsed}"""
-
-            // 2. Settings.Global update (zero IPC overhead in system_server, readable by all apps)
-            runCatching {
-                if (active) {
-                    android.provider.Settings.Global.putString(ctx.contentResolver, "fake_gps_config", jsonStr)
-                } else {
-                    android.provider.Settings.Global.putString(
-                        ctx.contentResolver,
-                        "fake_gps_config",
-                        """{"isActive":false,"time":$updateTimestamp}"""
-                    )
-                }
-            }.logFailure(TAG, "channel 2: write Settings.Global fake_gps_config", Diag.Level.DEBUG)
-
-            // 3. Local file writes (cacheDir)
+            // 2. Private cache for app-local/in-process consumers only.
             runCatching {
                 val cacheDir = ctx.cacheDir
                 val tmpFile = java.io.File(cacheDir, "current_hook.json")
@@ -259,7 +239,6 @@ object HookStateBridge {
                     tmpFile.writeText(
                         """{"active":$active,"lat":$lat,"lon":$lon,"alt":$alt,"bearing":$bear,"speed":$spd,"time":$updateTimestamp}"""
                     )
-                    tmpFile.setReadable(true, false)
                 } else {
                     if (tmpFile.exists()) {
                         tmpFile.delete()
@@ -281,36 +260,11 @@ object HookStateBridge {
                 asyncScope.launch {
                     runCatching {
                         val activeInt = if (active) 1 else 0
-                        val pkgDir = ctx.applicationInfo.dataDir
                         val suCmd = if (active) {
                             buildString {
                                 append("setprop debug.fakegps.active $activeInt; ")
                                 append("setprop debug.fakegps.time $updateTimestamp; ")
-                                append("setprop debug.fakegps.elapsed $elapsed; ")
-                                append("setprop debug.fakegps.lat $lat; ")
-                                append("setprop debug.fakegps.lon $lon; ")
-                                append("setprop debug.fakegps.alt $alt; ")
-                                append("setprop debug.fakegps.bearing $bear; ")
-                                append("setprop debug.fakegps.speed $spd; ")
-                                append("echo '$jsonStr' > /data/system/fake_gps_hook.json 2>/dev/null; ")
-                                // 0644 rather than 0666. The hook has to be able to READ these from
-                                // any process, so world-readable is load-bearing — but world-WRITABLE
-                                // is not. With 0666 any app on the device could rewrite the
-                                // coordinates this hook serves.
-                                append("chmod 644 /data/system/fake_gps_hook.json 2>/dev/null; ")
-                                append("echo '$jsonStr' > /data/local/tmp/fake_gps_hook.json 2>/dev/null; ")
-                                // /data/local/tmp 是 shell_data_file，system_server 可读 —— 这是
-                                // Android 11+ 上唯一对 system_server 可靠的通道。
-                                // XSharedPreferences 读 /data/data/<pkg>/shared_prefs 会被
-                                // SELinux 拒绝（u:r:system_server:s0 读 app_data_file）。
-                                append("chmod 644 /data/local/tmp/fake_gps_hook.json 2>/dev/null; ")
-                                append("settings put global fake_gps_config '$jsonStr' 2>/dev/null; ")
-                                // 只给 traverse 权限，不开放目录列举；文件才 0644。
-                                append("chmod 711 $pkgDir 2>/dev/null; ")
-                                append("chmod 771 $pkgDir/shared_prefs 2>/dev/null; ")
-                                // Owner is this app (it is the one writing the prefs), so 0644 still
-                                // lets it write while keeping other apps read-only.
-                                append("chmod 644 $pkgDir/shared_prefs/hook_config.xml 2>/dev/null")
+                                append("setprop debug.fakegps.elapsed $elapsed")
                             }
                         } else {
                             buildString {
@@ -328,9 +282,6 @@ object HookStateBridge {
                                     wipeCoordsOnNextInactive = false
                                 }
                                 append("setprop debug.fakegps.is_route 0 2>/dev/null; ")
-                                append("rm -f /data/system/fake_gps_hook.json 2>/dev/null; ")
-                                append("rm -f /data/local/tmp/fake_gps_hook.json 2>/dev/null; ")
-                                append("settings delete global fake_gps_config 2>/dev/null; ")
                                 append("settings put secure location_mode 3 2>/dev/null; ")
                                 append("settings put global wifi_scan_always_enabled 1 2>/dev/null; ")
                                 append("settings put global ble_scan_always_enabled 1 2>/dev/null; ")
