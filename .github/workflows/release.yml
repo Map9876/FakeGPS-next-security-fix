@@ -1,7 +1,7 @@
-name: Review unsigned release candidate
+name: Build and publish unsigned release candidate
 
-# This job never signs, tags, publishes a release, or edits the update feed.
-# A workflow artifact in a public repository is not private.
+# Builds an unsigned APK and publishes it to a GitHub Release.
+# The artifact must be aligned/signed separately before normal installation.
 on:
   workflow_dispatch:
     inputs:
@@ -19,7 +19,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-unsigned:
@@ -201,3 +201,17 @@ jobs:
           path: unsigned-review/
           if-no-files-found: error
           retention-days: 3
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$APPROVED_MAIN_SHA" \
+            --title "FakeGPS-next $RELEASE_TAG (security-hardening build)" \
+            --notes-file "docs/releases/$RELEASE_TAG.md" \
+            unsigned-review/FakeGPS-next-"$RELEASE_TAG"-UNSIGNED.apk \
+            unsigned-review/UNSIGNED-SHA256.txt \
+            unsigned-review/BUILD.txt

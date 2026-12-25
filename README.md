@@ -1,5 +1,9 @@
 # FakeGPS-next
 
+> 本仓库是 [Elysia-SHY/FakeGPS-next](https://github.com/Elysia-SHY/FakeGPS-next) 的安全加固版本分支。原项目地址：https://github.com/Elysia-SHY/FakeGPS-next
+
+当前安全加固构建的 GitHub Releases：https://github.com/Map9876/FakeGPS-next-security-fix/releases
+
 [下载正式版 APK（GitHub Releases）](https://github.com/Elysia-SHY/FakeGPS-next/releases/latest)
 
 FakeGPS-next 是面向 Android 的地图与路线工具，支持手绘路线、GPX 导入与分享、真实轨迹录制，以及授权测试环境中的位置和路线模拟。**需要 Android 10（API 29）或更新版本。**
